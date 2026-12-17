@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>رادار الفرص</title>
+<style>
+:root{color-scheme:light;--bg:#eef2f4;--card:#fff;--ink:#14232e;--mute:#5a6b77;--buy:#087f6c;--sell:#c03a52;--key:#2857c5}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101b24;--card:#182733;--ink:#e6eef2;--mute:#93a7b4;--buy:#3fd0b4;--sell:#ff7a90;--key:#80a6ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Tahoma,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-size:22px;margin:0}h2{font-size:16px}
+p,small{color:var(--mute)}
+button,input{font:inherit;border-radius:8px;padding:8px 14px;border:1px solid var(--mute);background:var(--card);color:var(--ink)}
+button{background:var(--key);color:var(--card);border:0}
+input{width:100%;margin-bottom:8px;direction:ltr}
+.card{background:var(--card);border-radius:8px;padding:12px;margin:10px 0;border-inline-start:5px solid var(--buy)}
+.card.sell{border-color:var(--sell)}.card b{font-size:18px}
+.lv{display:flex;gap:8px;text-align:center}.lv div{flex:1;direction:ltr}
+#tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0}#tabs button{background:var(--card);color:var(--ink);white-space:nowrap}#tabs button.on{background:var(--key);color:var(--card)}
+canvas{width:100%;height:480px;background:var(--card);border-radius:8px;display:block}#info{direction:ltr;text-align:left;font-size:13px}
+.card{cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>رادار الفرص</h1>
+<p id="status">جارٍ الفحص…</p>
+<button id="scan">افحص الآن</button>
+<div id="tabs"></div>
+<canvas id="cv"></canvas>
+<p id="info"></p>
+<p><small>الشموع: ساعة. الخطان: EMA20 (أزرق) و EMA50 (برتقالي). أسفل الشارت RSI. المس الشارت لقراءة أي شمعة.</small></p>
+<div id="ops"></div>
+<h2>باقي الأسواق</h2>
+<div id="rest"></div>
+<details>
+<summary>إعدادات الفوركس والذهب والفضة</summary>
+<p>الفوركس والمعادن تُحدَّث كل 5 دقائق من 08:00 إلى 20:00.</p>
+<p>ضع مفتاح Twelve Data المجاني. يُحفظ في متصفحك فقط، لا تكتبه داخل الكود.</p>
+<input id="key" type="password" placeholder="API key">
+<button id="save">احفظ المفتاح</button>
+</details>
+<p><small>إشارات آلية للتعلم والاختبار، وليست نصيحة مالية. لم تُختبر على بيانات تاريخية.</small></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const CRYPTO=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT","PAXGUSDT"];
+const OTHER=["XAU/USD","XAG/USD","EUR/USD","GBP/USD","USD/JPY"];
+const getKey=()=>{try{return localStorage.getItem("tdkey")||""}catch{return ""}};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function crypto(s){
+  const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}&interval=1h&limit=500`);
+  if(!r.ok)throw Error("تعذر الجلب");
+  return (await r.json()).map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]}));
+}
+async function other(s){
+  const r=await fetch(`https://api.twelvedata.com/time_series?symbol=${s}&interval=1h&outputsize=500&timezone=UTC&apikey=${encodeURIComponent(getKey())}`);
+  const j=await r.json();
+  if(!j.values)throw Error(j.message||"تعذر الجلب");
+  return j.values.reverse().map(v=>({t:Date.parse(v.datetime.replace(" ","T")+"Z"),o:+v.open,h:+v.high,l:+v.low,c:+v.close}));
+}
+const ema=(a,n)=>a.reduce((e,x)=>e+(x-e)*2/(n+1),a[0]);
+function rsi(a){
+  let g=0,l=0;
+  a.slice(1).forEach((x,i)=>{const d=x-a[i];g+=(Math.max(d,0)-g)/14;l+=(Math.max(-d,0)-l)/14});
+  return l?100-100/(1+g/l):100;
+}
+function analyze(name,k){
+  const closed=k.filter(x=>x.t+36e5<=Date.now());
+  const c=closed.map(x=>x.c),price=c.at(-1);
+  if(Date.now()-closed.at(-1).t>3*36e5)return{name,price,note:"السوق مغلق أو البيانات قديمة"};
+  const c4=c.filter((_,i)=>(c.length-1-i)%4==0);
+  const dir=a=>ema(a,20)>ema(a,50)?1:-1;
+  const d=dir(c),R=rsi(c);
+  if(d!=dir(c4))return{name,price,note:"اتجاه الساعة يعارض الأربع ساعات"};
+  if(d>0?(R<50||R>68):(R>50||R<32))return{name,price,note:`الزخم غير مناسب (RSI ${R.toFixed(0)})`};
+  const atr=closed.slice(-14).reduce((s,x,i)=>{const p=c[c.length-15+i];return s+Math.max(x.h-x.l,Math.abs(x.h-p),Math.abs(x.l-p))},0)/14;
+  return{name,price,d,R,sl:price-d*1.5*atr,tp:price+d*3*atr,strength:Math.abs(ema(c,20)-ema(c,50))/atr};
+}
+const fmt=x=>x.toLocaleString("en",{maximumSignificantDigits:6});
+function draw(all){
+  ALL=all;
+  const ops=all.filter(x=>x.d).sort((a,b)=>b.strength-a.strength);
+  $("ops").innerHTML=ops.map(o=>`<div data-s="${o.name}" class="card ${o.d<0?"sell":""}"><b dir="ltr">${o.name}</b> ${o.d>0?"شراء":"بيع"}<div class="lv"><div><small>الدخول</small><br>${fmt(o.price)}</div><div><small>الوقف</small><br>${fmt(o.sl)}</div><div><small>الهدف</small><br>${fmt(o.tp)}</div></div></div>`).join("")||"<p>لا توجد فرصة مطابقة للشروط الآن.</p>";
+  $("rest").innerHTML=all.filter(x=>!x.d).map(x=>`<p><bdi>${x.name}</bdi> ${x.price?fmt(x.price):""}: ${x.note}</p>`).join("");
+  chart();
+}
+let ALL=[],sel="",view;
+function chart(i){
+  const have=ALL.filter(x=>x.k);if(!have.length)return;
+  const o=have.find(x=>x.name==sel)||have.filter(x=>x.d).sort((a,b)=>b.strength-a.strength)[0]||have[0];
+  $("tabs").innerHTML=have.map(x=>`<button data-s="${x.name}" class="${x==o?"on":""}">${x.name}</button>`).join("");
+  const cv=$("cv"),W=cv.clientWidth,H=480,q=devicePixelRatio||1,g=cv.getContext("2d");
+  cv.width=W*q;cv.height=H*q;g.scale(q,q);g.font="11px Tahoma";
+  const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const N=Math.min(70,o.k.length),from=o.k.length-N,k=o.k.slice(from),c=o.k.map(x=>x.c);
+  const lines=o.d?[["TP",o.tp,css("--buy")],["Entry",o.price,css("--key")],["SL",o.sl,css("--sell")]]:[["Price",k.at(-1).c,css("--key")]];
+  const hi=Math.max(...k.map(x=>x.h)),lo=Math.min(...k.map(x=>x.l));
+  lines.push(["High",hi,css("--mute")],["Low",lo,css("--mute")]);
+  const max=Math.max(...lines.map(l=>l[1])),min=Math.min(...lines.map(l=>l[1])),pad=(max-min)*.05||1;
+  const PW=W-66,PH=350,step=PW/N,x=j=>j*step+step/2,y=v=>10+(max+pad-v)/(max-min+2*pad)*PH;
+  k.forEach((b,j)=>{g.strokeStyle=g.fillStyle=css(b.c>=b.o?"--buy":"--sell");g.beginPath();g.moveTo(x(j),y(b.h));g.lineTo(x(j),y(b.l));g.stroke();g.fillRect(x(j)-step*.35,y(Math.max(b.o,b.c)),step*.7,Math.max(1,Math.abs(y(b.o)-y(b.c))))});
+  const path=(f,col)=>{g.strokeStyle=col;g.lineWidth=1.5;g.beginPath();k.forEach((_,j)=>g.lineTo(x(j),f(j)));g.stroke();g.lineWidth=1};
+  path(j=>y(ema(c.slice(0,from+j+1),20)),css("--key"));
+  path(j=>y(ema(c.slice(0,from+j+1),50)),"#e08a1e");
+  let last=[];
+  lines.forEach(([n,v,col])=>{const Y=y(v);g.strokeStyle=g.fillStyle=col;g.setLineDash([5,4]);g.beginPath();g.moveTo(0,Y);g.lineTo(PW,Y);g.stroke();g.setLineDash([]);let T=Y;while(last.some(t=>Math.abs(t-T)<22))T+=22;last.push(T);g.fillText(n,PW+4,T-2);g.fillText(fmt(v),PW+4,T+10)});
+  const ry=v=>385+(100-v)*.7;
+  g.fillStyle=g.strokeStyle=css("--mute");[30,70].forEach(v=>{g.globalAlpha=.4;g.beginPath();g.moveTo(0,ry(v));g.lineTo(PW,ry(v));g.stroke();g.globalAlpha=1;g.fillText(v,PW+4,ry(v)+4)});
+  path(j=>ry(rsi(c.slice(0,from+j+1))),css("--ink"));
+  g.fillStyle=css("--mute");[0,.5].forEach(f=>{const j=N*f|0;g.fillText(new Date(k[j].t).toLocaleString("en-GB",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}),x(j),472)});
+  const j=i??N-1,b=k[j];
+  if(i!=null){g.strokeStyle=css("--mute");g.beginPath();g.moveTo(x(j),0);g.lineTo(x(j),455);g.stroke()}
+  $("info").textContent=`${o.name}  O ${fmt(b.o)}  H ${fmt(b.h)}  L ${fmt(b.l)}  C ${fmt(b.c)}  RSI ${rsi(c.slice(0,from+j+1)).toFixed(0)}`+(o.d?"  R:R 1:2":"");
+  view={N,step};
+}
+$("cv").onpointerdown=$("cv").onpointermove=e=>{if(view)chart(Math.max(0,Math.min(view.N-1,(e.offsetX/view.step)|0)))};
+document.onclick=e=>{const t=e.target.closest("[data-s]");if(t){sel=t.dataset.s;chart();if(t.classList.contains("card"))$("tabs").scrollIntoView()}};
+onresize=()=>chart();
+const RES={};
+async function load(s){
+  const isC=CRYPTO.includes(s);
+  try{const k=await(isC?crypto(s):other(s));RES[s]={...analyze(s,k),k}}
+  catch(e){RES[s]={...RES[s],name:s,d:0,note:String(e.message).replace(/[<>&]/g,"")}}
+}
+function show(){
+  const left=$("tabs").scrollLeft;
+  draw([...CRYPTO,...OTHER].map(s=>RES[s]).filter(Boolean));
+  $("tabs").scrollLeft=left;
+  $("status").textContent="آخر تحديث: "+new Date().toLocaleTimeString("ar");
+}
+let fastBusy=false,slowBusy=false;
+async function fast(){
+  if(fastBusy)return;fastBusy=true;
+  await Promise.all(CRYPTO.map(load));show();fastBusy=false;
+}
+const FROM=8,TO=20; // ساعات تحديث الفوركس بتوقيت جهازك
+async function slow(force){
+  const h=new Date().getHours();
+  if(slowBusy||!getKey()||(!force&&(h<FROM||h>=TO)))return;slowBusy=true;
+  for(const s of OTHER){await load(s);show();await sleep(8000)} // 8 طلبات في الدقيقة كحد أقصى
+  slowBusy=false;
+}
+$("scan").onclick=()=>{fast();slow(true)};
+$("save").onclick=()=>{try{localStorage.setItem("tdkey",$("key").value.trim())}catch{}$("key").value="";slow(true)};
+fast();slow();setInterval(fast,60*1000);setInterval(()=>slow(),5*60*1000);
+let ticking=false;
+async function tick(){
+  if(ticking||document.hidden)return;ticking=true;
+  try{
+    const r=await fetch("https://data-api.binance.vision/api/v3/ticker/price?symbols="+encodeURIComponent(JSON.stringify(CRYPTO)));
+    if(!r.ok)throw Error();
+    for(const t of await r.json()){
+      const k=RES[t.symbol]?.k;if(!k)continue;
+      const b=k.at(-1),v=+t.price;
+      if(Date.now()<b.t+36e5){b.c=v;b.h=Math.max(b.h,v);b.l=Math.min(b.l,v)}
+    }
+    show();
+  }catch{$("status").textContent="انقطع التحديث، أعيد المحاولة…"}
+  ticking=false;
+}
+setInterval(tick,2000);
+</script>
+</body>
+</html>
