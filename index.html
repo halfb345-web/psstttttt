@@ -21,6 +21,7 @@ input{width:100%;margin-bottom:8px;direction:ltr}
 #tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0}#tabs button{background:var(--card);color:var(--ink);white-space:nowrap}#tabs button.on{background:var(--key);color:var(--card)}
 canvas{width:100%;height:480px;background:var(--card);border-radius:8px;display:block}#info{direction:ltr;text-align:left;font-size:13px}
 .card{cursor:pointer}
+body.page #ops,body.page #rest,body.page h2,body.page details,body:not(.page) #view{display:none}
 </style>
 </head>
 <body>
@@ -29,15 +30,19 @@ canvas{width:100%;height:480px;background:var(--card);border-radius:8px;display:
 <p id="status">جارٍ الفحص…</p>
 <button id="scan">افحص الآن</button>
 <div id="tabs"></div>
+<div id="view">
+<button id="back">رجوع إلى الفرص</button>
 <canvas id="cv"></canvas>
 <p id="info"></p>
+<div id="plan" class="card"></div>
 <p><small>الشموع: ساعة. الخطان: EMA20 (أزرق) و EMA50 (برتقالي). أسفل الشارت RSI. المس الشارت لقراءة أي شمعة.</small></p>
+</div>
 <div id="ops"></div>
 <h2>باقي الأسواق</h2>
 <div id="rest"></div>
 <details>
 <summary>إعدادات الفوركس والذهب والفضة</summary>
-<p>الفوركس والمعادن تُحدَّث كل 5 دقائق من 08:00 إلى 20:00.</p>
+<p>الذهب يتحدث كل 5 دقائق طوال اليوم. الفضة والفوركس كل 6 دقائق من 08:00 إلى 20:00.</p>
 <p>ضع مفتاح Twelve Data المجاني. يُحفظ في متصفحك فقط، لا تكتبه داخل الكود.</p>
 <input id="key" type="password" placeholder="API key">
 <button id="save">احفظ المفتاح</button>
@@ -46,7 +51,7 @@ canvas{width:100%;height:480px;background:var(--card);border-radius:8px;display:
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const CRYPTO=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT","PAXGUSDT"];
+const CRYPTO=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT","PAXGUSDT","DOGEUSDT","ADAUSDT","AVAXUSDT","LINKUSDT","LTCUSDT"];
 const OTHER=["XAU/USD","XAG/USD","EUR/USD","GBP/USD","USD/JPY"];
 const getKey=()=>{try{return localStorage.getItem("tdkey")||""}catch{return ""}};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -90,17 +95,22 @@ function draw(all){
 let ALL=[],sel="",view;
 function chart(i){
   const have=ALL.filter(x=>x.k);if(!have.length)return;
-  const o=have.find(x=>x.name==sel)||have.filter(x=>x.d).sort((a,b)=>b.strength-a.strength)[0]||have[0];
+  const o=have.find(x=>x.name==sel)||have.find(x=>x.name=="PAXGUSDT")||have.filter(x=>x.d).sort((a,b)=>b.strength-a.strength)[0]||have[0];
   $("tabs").innerHTML=have.map(x=>`<button data-s="${x.name}" class="${x==o?"on":""}">${x.name}</button>`).join("");
+  if(!sel||!document.body.classList.contains("page")||o.name!=sel){$("cv").hidden=true;$("plan").textContent="جارٍ تحميل البيانات…";return}
+  $("cv").hidden=false;
   const cv=$("cv"),W=cv.clientWidth,H=480,q=devicePixelRatio||1,g=cv.getContext("2d");
   cv.width=W*q;cv.height=H*q;g.scale(q,q);g.font="11px Tahoma";
   const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const N=Math.min(70,o.k.length),from=o.k.length-N,k=o.k.slice(from),c=o.k.map(x=>x.c);
-  const lines=o.d?[["TP",o.tp,css("--buy")],["Entry",o.price,css("--key")],["SL",o.sl,css("--sell")]]:[["Price",k.at(-1).c,css("--key")]];
+  const atr=o.k.slice(-15,-1).reduce((t,b)=>t+b.h-b.l,0)/14;
   const hi=Math.max(...k.map(x=>x.h)),lo=Math.min(...k.map(x=>x.l));
-  lines.push(["High",hi,css("--mute")],["Low",lo,css("--mute")]);
+  const G=css("--buy"),S=css("--sell"),B=css("--key");
+  const lines=o.d?[["TP2",o.tp,G],["TP1",o.price+(o.tp-o.price)/2,G],["Entry",o.price,B],["SL",o.sl,S]]:[["Sell",hi,S],["SL sell",hi+atr,S],["Price",k.at(-1).c,B],["Buy",lo,G],["SL buy",lo-atr,G]];
+  const zones=o.d?[[o.price,o.price-o.d*atr/2,B]]:[[hi,hi-atr/2,S],[lo,lo+atr/2,G]];
   const max=Math.max(...lines.map(l=>l[1])),min=Math.min(...lines.map(l=>l[1])),pad=(max-min)*.05||1;
   const PW=W-66,PH=350,step=PW/N,x=j=>j*step+step/2,y=v=>10+(max+pad-v)/(max-min+2*pad)*PH;
+  zones.forEach(([a,b,col])=>{g.fillStyle=col;g.globalAlpha=.18;g.fillRect(0,y(Math.max(a,b)),PW,Math.abs(y(a)-y(b)));g.globalAlpha=1});
   k.forEach((b,j)=>{g.strokeStyle=g.fillStyle=css(b.c>=b.o?"--buy":"--sell");g.beginPath();g.moveTo(x(j),y(b.h));g.lineTo(x(j),y(b.l));g.stroke();g.fillRect(x(j)-step*.35,y(Math.max(b.o,b.c)),step*.7,Math.max(1,Math.abs(y(b.o)-y(b.c))))});
   const path=(f,col)=>{g.strokeStyle=col;g.lineWidth=1.5;g.beginPath();k.forEach((_,j)=>g.lineTo(x(j),f(j)));g.stroke();g.lineWidth=1};
   path(j=>y(ema(c.slice(0,from+j+1),20)),css("--key"));
@@ -114,15 +124,28 @@ function chart(i){
   const j=i??N-1,b=k[j];
   if(i!=null){g.strokeStyle=css("--mute");g.beginPath();g.moveTo(x(j),0);g.lineTo(x(j),455);g.stroke()}
   $("info").textContent=`${o.name}  O ${fmt(b.o)}  H ${fmt(b.h)}  L ${fmt(b.l)}  C ${fmt(b.c)}  RSI ${rsi(c.slice(0,from+j+1)).toFixed(0)}`+(o.d?"  R:R 1:2":"");
+  const n=v=>`<bdi>${fmt(v)}</bdi>`;
+  $("plan").innerHTML=o.d?`<b>${o.d>0?"شراء":"بيع"}</b><br>منطقة الدخول: ${n(o.price)} إلى ${n(o.price-o.d*atr/2)}<br>الخروج الأول: ${n(o.price+(o.tp-o.price)/2)}، الثاني: ${n(o.tp)}<br>وقف الخسارة: ${n(o.sl)}`:`<b>لا إشارة الآن، مناطق للمراقبة</b><br>شراء عند ${n(lo)} إلى ${n(lo+atr/2)}، وقف ${n(lo-atr)}، خروج قرب ${n(hi-atr/2)}<br>بيع عند ${n(hi-atr/2)} إلى ${n(hi)}، وقف ${n(hi+atr)}، خروج قرب ${n(lo+atr/2)}<br>انتظر شمعة ارتداد داخل المنطقة قبل الدخول.`;
+  if(o.d){const now=k.at(-1).c,pc=v=>Math.abs((v-o.price)/o.price*100).toFixed(2)+"%";
+    $("plan").innerHTML+=`<hr>اكتُشفت: ${new Date(o.at).toLocaleString("ar")}<br>السعر الآن: ${n(now)} (<bdi>${((now-o.price)/o.price*100*o.d).toFixed(2)}%</bdi> من الدخول)<br>المخاطرة: <bdi>${pc(o.sl)}</bdi>، الربح المستهدف: <bdi>${pc(o.tp)}</bdi>، النسبة 1:2<br>السبب عند الاكتشاف: اتجاه الساعة والأربع ساعات ${o.d>0?"صاعد":"هابط"} مع زخم RSI مناسب.`}
   view={N,step};
 }
 $("cv").onpointerdown=$("cv").onpointermove=e=>{if(view)chart(Math.max(0,Math.min(view.N-1,(e.offsetX/view.step)|0)))};
-document.onclick=e=>{const t=e.target.closest("[data-s]");if(t){sel=t.dataset.s;chart();if(t.classList.contains("card"))$("tabs").scrollIntoView()}};
+document.onclick=e=>{const t=e.target.closest("[data-s]");if(t)location.hash=encodeURIComponent(t.dataset.s)};
+function route(){const h=decodeURIComponent(location.hash.slice(1));document.body.classList.toggle("page",!!h);sel=h;chart();scrollTo(0,0)}
+onhashchange=route;$("back").onclick=()=>location.hash="";
 onresize=()=>chart();
 const RES={};
+let LOCK={};try{LOCK=JSON.parse(localStorage.getItem("locks"))||{}}catch{}
+const save=()=>{try{localStorage.setItem("locks",JSON.stringify(LOCK))}catch{}};
 async function load(s){
   const isC=CRYPTO.includes(s);
-  try{const k=await(isC?crypto(s):other(s));RES[s]={...analyze(s,k),k}}
+  try{const k=await(isC?crypto(s):other(s));const a=analyze(s,k);let L=LOCK[s];
+    if(L){const after=k.filter(b=>b.t>L.at),end=k.at(-1).c;
+      const hit=after.some(b=>L.d>0?b.l<=L.sl:b.h>=L.sl)||(end-L.sl)*L.d<=0?"الوقف":after.some(b=>L.d>0?b.h>=L.tp:b.l<=L.tp)||(end-L.tp)*L.d>=0?"الهدف":Date.now()-L.at>864e5?"مهلة 24 ساعة":"";
+      if(hit){delete LOCK[s];save();RES[s]={name:s,k,price:end,note:"انتهت الفرصة السابقة: وصلت "+hit};return}}
+    else if(a.d){L=LOCK[s]={d:a.d,price:a.price,sl:a.sl,tp:a.tp,strength:a.strength,at:Date.now()};save()}
+    RES[s]={...a,...L,name:s,k}}
   catch(e){RES[s]={...RES[s],name:s,d:0,note:String(e.message).replace(/[<>&]/g,"")}}
 }
 function show(){
@@ -131,7 +154,7 @@ function show(){
   $("tabs").scrollLeft=left;
   $("status").textContent="آخر تحديث: "+new Date().toLocaleTimeString("ar");
 }
-let fastBusy=false,slowBusy=false;
+let turn=0,fastBusy=false,slowBusy=false;
 async function fast(){
   if(fastBusy)return;fastBusy=true;
   await Promise.all(CRYPTO.map(load));show();fastBusy=false;
@@ -139,13 +162,16 @@ async function fast(){
 const FROM=8,TO=20; // ساعات تحديث الفوركس بتوقيت جهازك
 async function slow(force){
   const h=new Date().getHours();
-  if(slowBusy||!getKey()||(!force&&(h<FROM||h>=TO)))return;slowBusy=true;
-  for(const s of OTHER){await load(s);show();await sleep(8000)} // 8 طلبات في الدقيقة كحد أقصى
+  if(slowBusy||!getKey())return;
+  const list=force||(h>=FROM&&h<TO&&turn%6==0)?OTHER:[];
+  const todo=force?OTHER:turn%5==0&&!list.length?["XAU/USD"]:turn%5==0?["XAU/USD",...list.filter(x=>x!="XAU/USD")]:list.filter(x=>x!="XAU/USD");
+  if(!todo.length)return;slowBusy=true;
+  for(const s of todo){await load(s);show();await sleep(8000)} // 8 طلبات في الدقيقة كحد أقصى
   slowBusy=false;
 }
 $("scan").onclick=()=>{fast();slow(true)};
 $("save").onclick=()=>{try{localStorage.setItem("tdkey",$("key").value.trim())}catch{}$("key").value="";slow(true)};
-fast();slow();setInterval(fast,60*1000);setInterval(()=>slow(),5*60*1000);
+route();fast();slow();setInterval(fast,60*1000);setInterval(()=>{turn++;slow()},60*1000);
 let ticking=false;
 async function tick(){
   if(ticking||document.hidden)return;ticking=true;
